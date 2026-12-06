@@ -184,6 +184,84 @@ function getTodayIsoDate(): string {
   return `${yyyy}-${mm}-${dd}`;
 }
 
+const STAGE_METRIC_KEYS = new Set([
+  'vqtystage',
+  'qtystage',
+  'qtystaged',
+  'vqtystaged',
+  'stage',
+  'staged',
+]);
+
+const SPANISH_MONTH_ABBR: Record<string, number> = {
+  ene: 1,
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  abr: 4,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  ago: 8,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dic: 12,
+  dec: 12,
+};
+
+function toIsoDatePart(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const str = String(raw).trim();
+  if (!str) return '';
+  const iso = str.match(/^(\d{4})[\/\-.](\d{2})[\/\-.](\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const dmy = str.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})(?:\b|[T\s])/);
+  if (dmy && dmy[1].length !== 4) {
+    const p1 = Number(dmy[1]);
+    const p2 = Number(dmy[2]);
+    const year = dmy[3].length === 2 ? `20${dmy[3]}` : dmy[3];
+    let day = p1;
+    let month = p2;
+    if (p2 > 12 && p1 <= 12) {
+      month = p1;
+      day = p2;
+    }
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  const dMonY = str.match(/^(\d{1,2})[\/\-\s]+([a-záéíóú]{3,4})[\/\-\s]+(\d{2,4})(?:\b|[T\s])/i);
+  if (dMonY) {
+    const day = Number(dMonY[1]);
+    const monthKey = dMonY[2].toLowerCase().slice(0, 4);
+    const month = SPANISH_MONTH_ABBR[monthKey] ?? SPANISH_MONTH_ABBR[monthKey.slice(0, 3)];
+    const year = dMonY[3].length === 2 ? `20${dMonY[3]}` : dMonY[3];
+    if (month && day >= 1 && day <= 31) {
+      return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+    }
+  }
+  return '';
+}
+
+function parseFlexNumber(raw: unknown): number {
+  if (typeof raw === 'number') return Number.isFinite(raw) ? raw : 0;
+  if (raw === null || raw === undefined) return 0;
+  const s = String(raw).trim();
+  if (!s) return 0;
+  const direct = Number(s);
+  if (Number.isFinite(direct)) return direct;
+  if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) {
+    const n = Number(s.replaceAll('.', ''));
+    if (Number.isFinite(n)) return n;
+  }
+  const cleaned = Number(s.replace(/,/g, ''));
+  return Number.isFinite(cleaned) ? cleaned : 0;
+}
+
 function formatTimestampEs(iso: string): string {
   try {
     const d = new Date(iso);
@@ -529,10 +607,19 @@ export function OperationalB2CDashboard({
       'StageDate',
       'Stage Date',
       'Stage_Date',
+      'Stgdte',
+      'StgDte',
+      'StageDte',
+      'Stage_Dte',
+      'StgDate',
+      'Stg_Date',
       'Staged Date1',
+      'Stage Date1',
       'Staged_Date',
       'Staged Date',
       'Fecha Stage',
+      'FechaStage',
+      'Fecha_Stage',
       'InsertedDate',
     ]);
     const wdCol = findBestColumn(cols, ['Working Day', 'WD', 'Wave']) || catCols[0] || '';
@@ -636,8 +723,13 @@ export function OperationalB2CDashboard({
       confirmations:
         findBestColumn(cols, [
           'v_QtyStage',
-          'Confirmations',
+          'v_Qty_Stage',
+          'vQtyStage',
+          'QtyStage',
           'Qty Stage',
+          'Qty Staged',
+          'v_QtyStaged',
+          'Confirmations',
           'Stage',
           'ShippedQuantity',
           'Qty Requested',
@@ -652,8 +744,7 @@ export function OperationalB2CDashboard({
       detected.stagedDate && normalizeKey(detected.stagedDate) !== 'inserteddate'
     );
     const hasStageMetric = Boolean(
-      detected.confirmations &&
-        ['vqtystage', 'qtystage', 'stage', 'staged'].includes(normalizeKey(detected.confirmations))
+      detected.confirmations && STAGE_METRIC_KEYS.has(normalizeKey(detected.confirmations))
     );
     setTrendMode(hasDedicatedStageDate && hasStageMetric ? 'stage' : 'shipped');
 
@@ -769,8 +860,8 @@ export function OperationalB2CDashboard({
       if (!activeSheet || !colKey) return [];
       const set = new Set<string>();
       for (const r of activeSheet.rows) {
-        const raw = String(r[colKey] ?? '').trim();
-        if (raw) set.add(raw.slice(0, 10));
+        const d = toIsoDatePart(r[colKey]);
+        if (d) set.add(d);
       }
       return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
     };
@@ -818,7 +909,7 @@ export function OperationalB2CDashboard({
   const scopedAllRows = useMemo(() => {
     if (!activeSheet) return [];
     return activeSheet.rows.filter((row) => {
-      if (stagedFilter && colMap.stagedDate && String(row[colMap.stagedDate] ?? '').slice(0, 10) !== stagedFilter)
+      if (stagedFilter && colMap.stagedDate && toIsoDatePart(row[colMap.stagedDate]) !== stagedFilter)
         return false;
       if (wdFilter && colMap.wd && String(row[colMap.wd] ?? '') !== wdFilter) return false;
       if (orderTypeFilter && colMap.orderType && String(row[colMap.orderType] ?? '') !== orderTypeFilter)
@@ -879,8 +970,7 @@ export function OperationalB2CDashboard({
   }, [scopedAllRows, colMap.statusWd, statusWdFilter]);
 
   const isStageConfirmationsCol = Boolean(
-    colMap.confirmations &&
-      ['vqtystage', 'qtystage', 'stage', 'staged'].includes(normalizeKey(colMap.confirmations))
+    colMap.confirmations && STAGE_METRIC_KEYS.has(normalizeKey(colMap.confirmations))
   );
 
   const isDedicatedStageDateCol = Boolean(
@@ -904,7 +994,7 @@ export function OperationalB2CDashboard({
         !useStageSeries &&
         stagedFilter &&
         colMap.stagedDate &&
-        String(row[colMap.stagedDate] ?? '').slice(0, 10) !== stagedFilter
+        toIsoDatePart(row[colMap.stagedDate]) !== stagedFilter
       )
         continue;
       if (wdFilter && colMap.wd && String(row[colMap.wd] ?? '') !== wdFilter) continue;
@@ -926,9 +1016,9 @@ export function OperationalB2CDashboard({
       if (carrierFilter && colMap.carrier && String(row[colMap.carrier] ?? '') !== carrierFilter)
         continue;
 
-      const d = String(row[dateKey] ?? '').slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-      const val = Number(row[metricKey]) || 0;
+      const d = toIsoDatePart(row[dateKey]);
+      if (!d) continue;
+      const val = Math.max(0, parseFlexNumber(row[metricKey]));
       if (useStageSeries && val <= 0 && !byDate.has(d)) continue;
       byDate.set(d, (byDate.get(d) ?? 0) + val);
     }
@@ -1068,15 +1158,15 @@ export function OperationalB2CDashboard({
         targetDate = todayIso;
       } else if (stageDateCol) {
         for (const r of activeSheet.rows) {
-          const d = String(r[stageDateCol] ?? '').slice(0, 10);
-          if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (Number(r[stageMetricKey]) || 0) > 0) {
+          const d = toIsoDatePart(r[stageDateCol]);
+          if (d && parseFlexNumber(r[stageMetricKey]) > 0) {
             if (!targetDate || d > targetDate) targetDate = d;
           }
         }
         if (!targetDate) {
           for (const r of activeSheet.rows) {
-            const d = String(r[stageDateCol] ?? '').slice(0, 10);
-            if (/^\d{4}-\d{2}-\d{2}$/.test(d) && (!targetDate || d > targetDate)) {
+            const d = toIsoDatePart(r[stageDateCol]);
+            if (d && (!targetDate || d > targetDate)) {
               targetDate = d;
             }
           }
@@ -1085,28 +1175,37 @@ export function OperationalB2CDashboard({
       if (!targetDate) targetDate = todayIso;
     }
 
+    const extractStageUnits = (r: Record<string, string | number | null>): number => {
+      const rawCell = r[stageMetricKey];
+      const rawStage = Math.max(0, parseFlexNumber(rawCell));
+      if (rawStage > 0) return rawStage;
+      const isBlankCell = rawCell === null || rawCell === undefined || String(rawCell).trim() === '';
+      if (!isBlankCell) return 0;
+      const statusLower = colMap.statusWd ? String(r[colMap.statusWd] ?? '').trim().toLowerCase() : '';
+      if (
+        isDedicatedStageDateCol &&
+        (statusLower === 'staged' ||
+          statusLower === 'load complete' ||
+          statusLower === 'in loading' ||
+          statusLower === 'loading') &&
+        colMap.qtyRequested
+      ) {
+        return Math.max(0, parseFlexNumber(r[colMap.qtyRequested]));
+      }
+      return 0;
+    };
+
     let totalPassedToStage = 0;
     let currentlyInStage = 0;
     let alreadyLoaded = 0;
     let statusFilteredToday = 0;
 
     for (const r of dimFilteredRows) {
-      const d = stageDateCol ? String(r[stageDateCol] ?? '').slice(0, 10) : '';
+      const d = stageDateCol ? toIsoDatePart(r[stageDateCol]) : '';
       if (targetDate && d !== targetDate) continue;
-      const rawStage = Number(r[stageMetricKey]) || 0;
       const rawStatus = colMap.statusWd ? String(r[colMap.statusWd] ?? '').trim() : '';
       const statusLower = rawStatus.toLowerCase();
-      const val =
-        rawStage > 0
-          ? rawStage
-          : isDedicatedStageDateCol &&
-              (statusLower === 'staged' ||
-                statusLower === 'load complete' ||
-                statusLower === 'in loading' ||
-                statusLower === 'loading') &&
-              colMap.qtyRequested
-            ? Math.max(0, Number(r[colMap.qtyRequested]) || 0)
-            : 0;
+      const val = extractStageUnits(r);
       totalPassedToStage += val;
 
       if (statusLower === 'load complete') {
@@ -1129,14 +1228,14 @@ export function OperationalB2CDashboard({
     const totalStagedBacklog = scopedAllRows.reduce((sum, r) => {
       const st = colMap.statusWd ? String(r[colMap.statusWd] ?? '').trim().toLowerCase() : '';
       if (colMap.statusWd && st !== 'staged') return sum;
-      return sum + (Number(r[stageMetricKey]) || 0);
+      return sum + Math.max(0, parseFlexNumber(r[stageMetricKey]));
     }, 0);
 
     let prevDate = '';
     if (stageDateCol && targetDate) {
       for (const r of dimFilteredRows) {
-        const d = String(r[stageDateCol] ?? '').slice(0, 10);
-        if (/^\d{4}-\d{2}-\d{2}$/.test(d) && d < targetDate && (!prevDate || d > prevDate)) {
+        const d = toIsoDatePart(r[stageDateCol]);
+        if (d && d < targetDate && (!prevDate || d > prevDate)) {
           prevDate = d;
         }
       }
@@ -1144,20 +1243,26 @@ export function OperationalB2CDashboard({
     let prevTotal = 0;
     if (prevDate && stageDateCol) {
       for (const r of dimFilteredRows) {
-        if (String(r[stageDateCol] ?? '').slice(0, 10) === prevDate) {
-          prevTotal += Number(r[stageMetricKey]) || 0;
+        if (toIsoDatePart(r[stageDateCol]) === prevDate) {
+          prevTotal += extractStageUnits(r);
         }
       }
     }
+
+    const isDefaultConfirmationsScope =
+      !statusWdFilter ||
+      statusWdFilter === NOT_LOAD_COMPLETE_FILTER ||
+      normalizeKey(statusWdFilter) === 'inprocess' ||
+      normalizeKey(statusWdFilter) === 'pending';
+
     const deltaPct =
-      prevTotal > 0 && (!statusWdFilter || statusWdFilter === NOT_LOAD_COMPLETE_FILTER)
+      prevTotal > 0 && isDefaultConfirmationsScope
         ? ((totalPassedToStage - prevTotal) / prevTotal) * 100
         : null;
 
-    const displayValue =
-      !statusWdFilter || statusWdFilter === NOT_LOAD_COMPLETE_FILTER
-        ? totalPassedToStage
-        : statusFilteredToday;
+    const displayValue = isDefaultConfirmationsScope
+      ? totalPassedToStage
+      : statusFilteredToday;
 
     return {
       targetDate,
@@ -1322,7 +1427,7 @@ export function OperationalB2CDashboard({
   const splitByWd = useMemo(() => {
     if (!colMap.wd) return [];
     const normConf = colMap.confirmations ? normalizeKey(colMap.confirmations) : '';
-    const usesStageConfirmations = normConf === 'vqtystage';
+    const usesStageConfirmations = STAGE_METRIC_KEYS.has(normConf);
     const usesDedicatedConfirmations = normConf === 'confirmations' || usesStageConfirmations;
     const metricKey = usesDedicatedConfirmations
       ? colMap.confirmations
@@ -2354,9 +2459,19 @@ export function OperationalB2CDashboard({
                 className="lg:col-span-2 bg-white border border-slate-300 hover:border-[#062E5D] rounded-lg px-3 py-2 flex flex-col justify-between kn-card-hover group"
               >
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-slate-900 group-hover:text-[#062E5D] transition-colors truncate">
-                  {colMap.stagedDate || 'Stage Date'}
-                </span>
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span className="text-xs font-bold text-slate-900 group-hover:text-[#062E5D] transition-colors truncate">
+                    {isDedicatedStageDateCol ? colMap.stagedDate : 'Stage Date'}
+                  </span>
+                  {!isDedicatedStageDateCol && colMap.stagedDate && (
+                    <span
+                      title={`El Excel actual no incluye columna "stagedate"; usando "${colMap.stagedDate}"`}
+                      className="text-[9px] font-semibold px-1 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 shrink-0"
+                    >
+                      Sin stagedate
+                    </span>
+                  )}
+                </div>
                 <div className="flex items-center gap-1.5 shrink-0">
                   {stagedFilter && (
                     <button
@@ -2548,6 +2663,14 @@ export function OperationalB2CDashboard({
                           </>
                         ) : isStageConfirmationsCol ? (
                           <>
+                            {!isDedicatedStageDateCol && (
+                              <>
+                                <span className="text-amber-200 font-semibold">
+                                  Sin col. stagedate ({colMap.stagedDate || 'Creation'})
+                                </span>
+                                <span className="text-sky-300/60">·</span>
+                              </>
+                            )}
                             <span className="text-sky-200">
                               En Stage: <strong className="text-white">{formatDotInt(todayStageStats.currentlyInStage)}</strong>
                             </span>

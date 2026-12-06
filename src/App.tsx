@@ -344,7 +344,7 @@ export default function App() {
         >
           <div className="w-full flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 text-xs font-semibold tracking-wide text-sky-100 whitespace-nowrap shrink-0">
-              <span>FlowSync BI</span>
+              <span>Status B2C/B2B</span>
               <span aria-hidden="true" className="text-sky-300/60">·</span>
               <span className="text-sky-200 font-normal">
                 {isB2b ? 'Canal B2B · Mayorista & Retail' : 'Canal B2C · E-Commerce'}

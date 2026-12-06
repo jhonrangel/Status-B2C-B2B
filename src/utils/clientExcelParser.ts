@@ -10,9 +10,34 @@ const MAX_ROWS_PER_SHEET = 100000;
 const MAX_CLIENT_FILE_BYTES = 45 * 1024 * 1024;
 const ALLOWED_EXT_RE = /\.(xlsx|xlsm|xlsb|xls|csv)$/i;
 
+const SPANISH_MONTH_MAP: Record<string, number> = {
+  ene: 1,
+  jan: 1,
+  feb: 2,
+  mar: 3,
+  abr: 4,
+  apr: 4,
+  may: 5,
+  jun: 6,
+  jul: 7,
+  ago: 8,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dic: 12,
+  dec: 12,
+};
+
 function normalizeDateString(str: string): string | null {
-  const dmy = str.match(
-    /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})(?:[T\s]+(\d{1,2}):(\d{2})(?::\d{2})?(?:\s*(AM|PM))?)?$/i
+  const cleaned = str
+    .replace(/\u00a0/g, ' ')
+    .replace(/([ap])\s*\.?\s*m\.?/gi, (_, ap: string) => ap.toUpperCase() + 'M')
+    .trim();
+
+  const dmy = cleaned.match(
+    /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})(?:[T\s]+(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:\s*(AM|PM))?)?$/i
   );
   if (dmy) {
     const p1 = Number(dmy[1]);
@@ -42,7 +67,33 @@ function normalizeDateString(str: string): string | null {
       }
     }
   }
-  const iso = str.match(/^(\d{4})[\/\-.](\d{2})[\/\-.](\d{2})(?:[T\s](\d{2}):(\d{2}))?/);
+
+  const dMonY = cleaned.match(
+    /^(\d{1,2})[\/\-\s]+([a-záéíóú]{3,4})[\/\-\s]+(\d{2,4})(?:[T\s]+(\d{1,2}):(\d{2})(?::\d{2}(?:\.\d+)?)?(?:\s*(AM|PM))?)?$/i
+  );
+  if (dMonY) {
+    const day = Number(dMonY[1]);
+    const monthKey = dMonY[2].toLowerCase().slice(0, 4);
+    const month = SPANISH_MONTH_MAP[monthKey] ?? SPANISH_MONTH_MAP[monthKey.slice(0, 3)];
+    const rawYear = dMonY[3];
+    const year = rawYear.length === 2 ? `20${rawYear}` : rawYear;
+    if (month && day >= 1 && day <= 31) {
+      const datePart = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+      if (dMonY[4] !== undefined && dMonY[5] !== undefined) {
+        let hh = Number(dMonY[4]);
+        const mm = Number(dMonY[5]);
+        const ampm = dMonY[6]?.toUpperCase();
+        if (ampm === 'PM' && hh < 12) hh += 12;
+        if (ampm === 'AM' && hh === 12) hh = 0;
+        if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59 && (hh !== 0 || mm !== 0)) {
+          return `${datePart} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+        }
+      }
+      return datePart;
+    }
+  }
+
+  const iso = cleaned.match(/^(\d{4})[\/\-.](\d{2})[\/\-.](\d{2})(?:[T\s](\d{2}):(\d{2}))?/);
   if (iso) {
     const datePart = `${iso[1]}-${iso[2]}-${iso[3]}`;
     if (iso[4] !== undefined && iso[5] !== undefined) {
@@ -66,9 +117,12 @@ function normalizeCellValue(raw: unknown): string | number | null {
   if (raw instanceof Date) {
     if (Number.isNaN(raw.getTime())) return null;
     const rounded = new Date(Math.round(raw.getTime() / 60_000) * 60_000);
-    const datePart = rounded.toISOString().slice(0, 10);
-    const hh = rounded.getUTCHours();
-    const mm = rounded.getUTCMinutes();
+    const yyyy = rounded.getFullYear();
+    const mon = String(rounded.getMonth() + 1).padStart(2, '0');
+    const dd = String(rounded.getDate()).padStart(2, '0');
+    const datePart = `${yyyy}-${mon}-${dd}`;
+    const hh = rounded.getHours();
+    const mm = rounded.getMinutes();
     if (hh === 0 && mm === 0) return datePart;
     return `${datePart} ${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
   }
