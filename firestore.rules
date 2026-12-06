@@ -1,0 +1,223 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdminEmail() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'lozanojeisson757@gmail.com' ||
+        request.auth.token.email == 'bjhonrangel@gmail.com' ||
+        request.auth.token.email == 'jeissonlozano_11@hotmail.com'
+      );
+    }
+
+    function isAdminDoc() {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isAdmin() {
+      return isAdminEmail() || isAdminDoc();
+    }
+
+    function isValidSource(src) {
+      return src in ['upload', 'api', 'sftp', 'gmail', 'sample'];
+    }
+
+    function isValidSheetsList(sheets) {
+      return sheets is list
+        && sheets.size() >= 1
+        && sheets.size() <= 10
+        && sheets[0] is map
+        && sheets[0].name is string
+        && sheets[0].name.size() >= 1
+        && sheets[0].name.size() <= 80
+        && sheets[0].rows is list;
+    }
+
+    // Validation Blueprint: Public Operational Board Snapshot
+    function isValidDashboardBoard(data) {
+      return data.keys().hasAll([
+          'id',
+          'fileName',
+          'source',
+          'uploadedAt',
+          'activeSheet',
+          'sheets',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'fileName',
+          'source',
+          'sourceDetail',
+          'uploadedAt',
+          'activeSheet',
+          'sheets',
+          'updatedByUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && isValidSource(data.source)
+        && (!('sourceDetail' in data) || (data.sourceDetail is string && data.sourceDetail.size() <= 200))
+        && data.uploadedAt is string && data.uploadedAt.size() >= 1 && data.uploadedAt.size() <= 64
+        && data.activeSheet is string && data.activeSheet.size() >= 1 && data.activeSheet.size() <= 80
+        && isValidSheetsList(data.sheets)
+        && data.updatedByUid is string
+        && data.updatedByUid.size() >= 1
+        && data.updatedByUid.size() <= 128
+        && data.updatedByUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: Admin Historical Snapshot Record
+    function isValidDatasetSnapshot(data) {
+      return data.keys().hasAll([
+          'id',
+          'fileName',
+          'source',
+          'uploadedAt',
+          'activeSheet',
+          'sheets',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'fileName',
+          'source',
+          'sourceDetail',
+          'uploadedAt',
+          'activeSheet',
+          'sheets',
+          'ownerUid',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 160
+        && isValidSource(data.source)
+        && (!('sourceDetail' in data) || (data.sourceDetail is string && data.sourceDetail.size() <= 200))
+        && data.uploadedAt is string && data.uploadedAt.size() >= 1 && data.uploadedAt.size() <= 64
+        && data.activeSheet is string && data.activeSheet.size() >= 1 && data.activeSheet.size() <= 80
+        && isValidSheetsList(data.sheets)
+        && data.ownerUid is string
+        && data.ownerUid.size() >= 1
+        && data.ownerUid.size() <= 128
+        && data.ownerUid == request.auth.uid
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Live Public Board (zero PII; single-doc get allowed for live dashboard viewers)
+    match /dashboards/{boardId} {
+      allow get: if isValidId(boardId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(boardId)
+        && isValidDashboardBoard(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(boardId)
+        && isValidDashboardBoard(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'id',
+          'fileName',
+          'source',
+          'sourceDetail',
+          'uploadedAt',
+          'activeSheet',
+          'sheets',
+          'updatedByUid',
+          'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser()
+        && isValidId(boardId)
+        && isAdmin();
+    }
+
+    // Admin Historical Snapshots (strict owner isolation; list has zero get()/exists() calls)
+    match /dataset_snapshots/{snapshotId} {
+      allow get: if isVerifiedUser()
+        && isValidId(snapshotId)
+        && existing().ownerUid == request.auth.uid
+        && isAdmin();
+      allow list: if isVerifiedUser()
+        && existing().ownerUid == request.auth.uid
+        && isAdminEmail();
+      allow create: if isVerifiedUser()
+        && isValidId(snapshotId)
+        && isValidDatasetSnapshot(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isAdmin();
+      allow update: if isVerifiedUser()
+        && isValidId(snapshotId)
+        && isValidDatasetSnapshot(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'id',
+          'fileName',
+          'source',
+          'sourceDetail',
+          'uploadedAt',
+          'activeSheet',
+          'sheets',
+          'updatedAt'
+        ])
+        && isAdmin();
+      allow delete: if isVerifiedUser()
+        && isValidId(snapshotId)
+        && existing().ownerUid == request.auth.uid
+        && isAdmin();
+    }
+
+    // Admin Role Membership (server-provisioned only)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && isSignedIn() && request.auth.uid == adminUid;
+      allow list, create, update, delete: if false;
+    }
+
+    // Boot Connection Check Document
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+  }
+}

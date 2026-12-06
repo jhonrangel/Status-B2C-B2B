@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "DashboardBoard": {
+      "title": "DashboardBoard",
+      "description": "Public read-only operational B2C dashboard snapshot synchronized online in Firestore (zero PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique snapshot identifier."
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Source Excel file name."
+        },
+        "source": {
+          "type": "string",
+          "enum": ["upload", "api", "sftp", "gmail", "sample"],
+          "description": "Ingestion channel."
+        },
+        "sourceDetail": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "Human-readable ingestion description."
+        },
+        "uploadedAt": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "ISO timestamp of the dataset cut."
+        },
+        "activeSheet": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "Default active sheet name."
+        },
+        "sheets": {
+          "type": "array",
+          "description": "Parsed Excel sheets bounded to fit Firestore 1MB limit."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "description": "Firebase UID of the verified admin who published the board."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of initial creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "id",
+        "fileName",
+        "source",
+        "uploadedAt",
+        "activeSheet",
+        "sheets",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DatasetSnapshotRecord": {
+      "title": "DatasetSnapshotRecord",
+      "description": "Historical B2C Excel snapshot owned by the verified admin.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "source": {
+          "type": "string",
+          "enum": ["upload", "api", "sftp", "gmail", "sample"]
+        },
+        "sourceDetail": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "uploadedAt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "activeSheet": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "sheets": {
+          "type": "array"
+        },
+        "ownerUid": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "fileName",
+        "source",
+        "uploadedAt",
+        "activeSheet",
+        "sheets",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminMember": {
+      "title": "AdminMember",
+      "description": "Server-provisioned admin role record.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        }
+      },
+      "required": ["role"]
+    }
+  },
+  "firestore": {
+    "/dashboards/{boardId}": {
+      "schema": {
+        "$ref": "#/entities/DashboardBoard"
+      },
+      "description": "Live operational B2C dashboard snapshot (single-doc get allowed for viewers; writes restricted to verified admins)."
+    },
+    "/dataset_snapshots/{snapshotId}": {
+      "schema": {
+        "$ref": "#/entities/DatasetSnapshotRecord"
+      },
+      "description": "Historical B2C dataset snapshots strictly owned and accessed by verified admins."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminMember"
+      },
+      "description": "Read-only admin membership documents."
+    }
+  }
+}
