@@ -7,6 +7,7 @@ import multer from 'multer';
 import SftpClient from 'ssh2-sftp-client';
 import { createServer as createViteServer } from 'vite';
 import {
+  buildB2bSampleDataset,
   buildDatasetFromRows,
   buildLogisticsSampleDataset,
   parseWorkbookBuffer,
@@ -22,6 +23,9 @@ interface WorkspaceStore {
   activeDatasetId: string | null;
   snapshots: DatasetSnapshot[];
   confirmationsOverrides?: Record<string, number>;
+  activeB2bDatasetId?: string | null;
+  b2bSnapshots?: DatasetSnapshot[];
+  b2bConfirmationsOverrides?: Record<string, number>;
   webhookTokenHash?: string;
   webhookTokenSalt?: string;
   adminPasswordHash?: string;
@@ -314,6 +318,51 @@ function addSnapshotToStore(store: WorkspaceStore, snap: DatasetSnapshot): Works
   return nextStore;
 }
 
+function addB2bSnapshotToStore(store: WorkspaceStore, snap: DatasetSnapshot): WorkspaceStore {
+  const existing = Array.isArray(store.b2bSnapshots) ? store.b2bSnapshots : [];
+  const combined = [snap, ...existing.filter((s) => s.id !== snap.id)].slice(0, MAX_SNAPSHOTS);
+  const MAX_TOTAL_CACHED_ROWS = 180000;
+  const boundedSnapshots: DatasetSnapshot[] = [];
+  let rowBudgetUsed = 0;
+
+  for (let idx = 0; idx < combined.length; idx++) {
+    const item = combined[idx];
+    const itemRows = item.sheets.reduce((sum, sh) => sum + sh.rows.length, 0);
+    if (idx < 2 || rowBudgetUsed + itemRows <= MAX_TOTAL_CACHED_ROWS) {
+      boundedSnapshots.push(item);
+      rowBudgetUsed += itemRows;
+    }
+  }
+
+  const nextStore: WorkspaceStore = {
+    ...store,
+    activeB2bDatasetId: snap.id,
+    b2bSnapshots: boundedSnapshots,
+  };
+  saveStore(nextStore);
+  return nextStore;
+}
+
+function getOrSeedB2bDataset(store: WorkspaceStore): {
+  store: WorkspaceStore;
+  activeDataset: DatasetSnapshot;
+} {
+  const existing = Array.isArray(store.b2bSnapshots) ? store.b2bSnapshots : [];
+  const found =
+    existing.find((s) => s.id === store.activeB2bDatasetId) ?? existing[0] ?? null;
+  if (found) {
+    return { store, activeDataset: found };
+  }
+  const initialB2b = buildB2bSampleDataset();
+  const nextStore: WorkspaceStore = {
+    ...store,
+    activeB2bDatasetId: initialB2b.id,
+    b2bSnapshots: [initialB2b],
+  };
+  saveStore(nextStore);
+  return { store: nextStore, activeDataset: initialB2b };
+}
+
 function isAllowedExtension(fileName: string): boolean {
   const ext = path.extname(fileName).toLowerCase();
   return ALLOWED_EXTENSIONS.has(ext);
@@ -455,6 +504,83 @@ async function startServer() {
     const nextStore: WorkspaceStore = {
       ...store,
       confirmationsOverrides: nextOverrides,
+    };
+    saveStore(nextStore);
+    res.json({ ok: true, confirmationsOverrides: nextOverrides });
+  });
+
+  // Public B2B dashboard endpoints (stored independently online in workspace-store.json)
+  app.get('/api/b2b/latest', (_req, res) => {
+    const rawStore = loadStore();
+    const { store, activeDataset } = getOrSeedB2bDataset(rawStore);
+    res.json({
+      activeDataset,
+      history: [],
+      automation: {
+        hasEnvKey: false,
+        hasGeneratedToken: false,
+        requiresAuth: true,
+      },
+      confirmationsOverrides: store.b2bConfirmationsOverrides ?? {},
+    });
+  });
+
+  app.post('/api/b2b/upload', upload.single('file'), (req, res) => {
+    try {
+      const file = req.file;
+      if (!file) {
+        res.status(400).json({ error: 'No se recibió ningún archivo Excel o CSV B2B.' });
+        return;
+      }
+      const safeName = sanitizeFileName(file.originalname);
+      if (!isAllowedExtension(safeName)) {
+        res.status(400).json({ error: 'Formato no soportado. Usa .xlsx, .xls o .csv.' });
+        return;
+      }
+      const sourceDetail =
+        typeof req.body?.sourceDetail === 'string' && req.body.sourceDetail.trim()
+          ? req.body.sourceDetail.trim().slice(0, 120)
+          : `ADIDAS B2B Excel (${safeName})`;
+      const snapshot = parseWorkbookBuffer(file.buffer, safeName, 'upload', sourceDetail);
+      const store = loadStore();
+      const updated = addB2bSnapshotToStore(store, snapshot);
+      res.json({
+        activeDataset: snapshot,
+        history: [],
+        automation: getAutomationStatus(updated),
+        confirmationsOverrides: updated.b2bConfirmationsOverrides ?? {},
+      });
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'No se pudo procesar el archivo Excel B2B.',
+      });
+    }
+  });
+
+  app.post('/api/b2b/confirmations-override', (req, res) => {
+    const dateKey = String(req.body?.date ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateKey) && dateKey !== 'default') {
+      res.status(400).json({ error: 'Fecha inválida para confirmación manual B2B.' });
+      return;
+    }
+    const rawValue = req.body?.value;
+    const store = loadStore();
+    const nextOverrides: Record<string, number> = {
+      ...(store.b2bConfirmationsOverrides ?? {}),
+    };
+    if (rawValue === null || rawValue === undefined || rawValue === '') {
+      delete nextOverrides[dateKey];
+    } else {
+      const parsed = Number(rawValue);
+      if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10_000_000) {
+        res.status(400).json({ error: 'Ingresa una cantidad entera válida entre 0 y 10.000.000.' });
+        return;
+      }
+      nextOverrides[dateKey] = Math.round(parsed);
+    }
+    const nextStore: WorkspaceStore = {
+      ...store,
+      b2bConfirmationsOverrides: nextOverrides,
     };
     saveStore(nextStore);
     res.json({ ok: true, confirmationsOverrides: nextOverrides });

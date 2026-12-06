@@ -425,3 +425,62 @@ export function buildLogisticsSampleDataset(): DatasetSnapshot {
     sheets: [ds1.sheets[0], ds2.sheets[0], ds3.sheets[0]],
   };
 }
+
+export function buildB2bSampleDataset(): DatasetSnapshot {
+  // Hoja 1: data (detalle por orden B2B: Entdte, Deptno, Schbat, Stgdte, Short_Dsc_Shpsts, cantidades)
+  const dataRows: Record<string, string | number | null>[] = [
+    { Entdte: '2026-11-11', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-TXTACC', Stgdte: '2026-12-06', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 226, 'In Picking': 0, 'In Packing': 226, Instgqty: 226, Inloadqty: 0 },
+    { Entdte: '2026-11-11', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-DZE-FTW', Stgdte: '2026-12-06', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 578, 'In Picking': 0, 'In Packing': 578, Instgqty: 578, Inloadqty: 0 },
+    { Entdte: '2026-11-11', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-TXTACC', Stgdte: '2026-12-06', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 476, 'In Picking': 0, 'In Packing': 476, Instgqty: 476, Inloadqty: 0 },
+    { Entdte: '2026-11-13', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-DZE-FTW', Stgdte: '2026-12-06', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 329, 'In Picking': 0, 'In Packing': 329, Instgqty: 329, Inloadqty: 0 },
+    { Entdte: '2026-11-13', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-TXTACC', Stgdte: null, Short_Dsc_Shpsts: 'In-Process', 'Ord Qty': 1, 'Request Qty': 266, 'In Picking': 0, 'In Packing': 266, Instgqty: 263, Inloadqty: 0 },
+    { Entdte: '2026-11-13', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-TXTACC', Stgdte: '2026-12-05', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 170, 'In Picking': 0, 'In Packing': 170, Instgqty: 170, Inloadqty: 0 },
+    { Entdte: '2026-11-18', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-TXTACC', Stgdte: '2026-12-06', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 127, 'In Picking': 0, 'In Packing': 127, Instgqty: 127, Inloadqty: 0 },
+    { Entdte: '2026-11-18', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-TXTACC', Stgdte: '2026-12-05', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 279, 'In Picking': 0, 'In Packing': 279, Instgqty: 279, Inloadqty: 0 },
+    { Entdte: '2026-11-18', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-DZE-FTW', Stgdte: '2026-12-06', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 438, 'In Picking': 0, 'In Packing': 438, Instgqty: 438, Inloadqty: 0 },
+    { Entdte: '2026-11-25', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-DZE-FTW', Stgdte: null, Short_Dsc_Shpsts: 'In-Process', 'Ord Qty': 1, 'Request Qty': 211, 'In Picking': 1, 'In Packing': 210, Instgqty: 210, Inloadqty: 0 },
+    { Entdte: '2026-11-25', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-TXTACC', Stgdte: '2026-12-06', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 113, 'In Picking': 0, 'In Packing': 113, Instgqty: 113, Inloadqty: 0 },
+    { Entdte: '2026-11-25', Deptno: 'WD-05-12', Schbat: 'WD051226-LOCNAC-TXTACC', Stgdte: '2026-12-05', Short_Dsc_Shpsts: 'Staged', 'Ord Qty': 1, 'Request Qty': 59, 'In Picking': 0, 'In Packing': 59, Instgqty: 59, Inloadqty: 0 },
+    { Entdte: '2026-11-26', Deptno: 'WD-02-12', Schbat: 'WD021226-LOCNAC-TXTACC', Stgdte: '2026-12-02', Short_Dsc_Shpsts: 'Load Complete', 'Ord Qty': 1, 'Request Qty': 11, 'In Picking': 0, 'In Packing': 11, Instgqty: 0, Inloadqty: 11 },
+    { Entdte: '2026-11-26', Deptno: 'WD-02-12', Schbat: 'WD021226-LOCNAC-TXTACC', Stgdte: '2026-12-02', Short_Dsc_Shpsts: 'Load Complete', 'Ord Qty': 1, 'Request Qty': 11, 'In Picking': 0, 'In Packing': 11, Instgqty: 0, Inloadqty: 11 },
+    { Entdte: '2026-11-26', Deptno: 'WD-02-12', Schbat: 'WD021226-LOCNAC-TXTACC', Stgdte: '2026-12-02', Short_Dsc_Shpsts: 'Load Complete', 'Ord Qty': 1, 'Request Qty': 11, 'In Picking': 0, 'In Packing': 11, Instgqty: 0, Inloadqty: 11 },
+    { Entdte: '2026-11-26', Deptno: 'WD-02-12', Schbat: 'WD021226-LOCNAC-TXTACC', Stgdte: '2026-12-02', Short_Dsc_Shpsts: 'Load Complete', 'Ord Qty': 1, 'Request Qty': 10, 'In Picking': 0, 'In Packing': 10, Instgqty: 0, Inloadqty: 10 },
+    { Entdte: '2026-11-26', Deptno: 'WD-02-12', Schbat: 'WD021226-LOCNAC-TXTACC', Stgdte: '2026-12-02', Short_Dsc_Shpsts: 'Load Complete', 'Ord Qty': 1, 'Request Qty': 10, 'In Picking': 0, 'In Packing': 10, Instgqty: 0, Inloadqty: 10 },
+    { Entdte: '2026-11-26', Deptno: 'WD-02-12', Schbat: 'WD021226-LOCNAC-TXTACC', Stgdte: '2026-12-02', Short_Dsc_Shpsts: 'Load Complete', 'Ord Qty': 1, 'Request Qty': 10, 'In Picking': 0, 'In Packing': 10, Instgqty: 0, Inloadqty: 10 },
+  ];
+
+  // Hoja 2: resumen por Schbat
+  const resumenRows: Record<string, string | number | null>[] = [
+    { Schbat: 'WD021226-LOCNAC-DZE-FTW', 'Ord Qty': 30, 'Request Qty': 5549, 'In Picking': 0, 'In Packing': 5549, Instgqty: 0, Inloadqty: 5549 },
+    { Schbat: 'WD021226-LOCNAC-PRIORIDAD', 'Ord Qty': 3, 'Request Qty': 46, 'In Picking': 0, 'In Packing': 46, Instgqty: 0, Inloadqty: 46 },
+    { Schbat: 'WD021226-LOCNAC-TXTACC', 'Ord Qty': 203, 'Request Qty': 13708, 'In Picking': 0, 'In Packing': 13708, Instgqty: 0, Inloadqty: 13708 },
+    { Schbat: 'WD031226-FALABELLA-TXT', 'Ord Qty': 179, 'Request Qty': 3671, 'In Picking': 0, 'In Packing': 3671, Instgqty: 3671, Inloadqty: 0 },
+    { Schbat: 'WD031226-LOC-DZE-FTW', 'Ord Qty': 120, 'Request Qty': 12050, 'In Picking': 7, 'In Packing': 12043, Instgqty: 782, Inloadqty: 11261 },
+    { Schbat: 'WD031226-LOCNAC-PRIORIDAD', 'Ord Qty': 2, 'Request Qty': 123, 'In Picking': 0, 'In Packing': 123, Instgqty: 0, Inloadqty: 123 },
+    { Schbat: 'WD031226-LOC-TXTACC', 'Ord Qty': 175, 'Request Qty': 16396, 'In Picking': 160, 'In Packing': 16236, Instgqty: 160, Inloadqty: 16076 },
+    { Schbat: 'WD031226-NAC-DZE-FTW', 'Ord Qty': 41, 'Request Qty': 6554, 'In Picking': 0, 'In Packing': 6554, Instgqty: 0, Inloadqty: 6554 },
+    { Schbat: 'WD031226-NAC-TXTACC', 'Ord Qty': 57, 'Request Qty': 5613, 'In Picking': 0, 'In Packing': 5613, Instgqty: 0, Inloadqty: 5613 },
+    { Schbat: 'WD041226-NAC-DZE-FTW', 'Ord Qty': 150, 'Request Qty': 25004, 'In Picking': 0, 'In Packing': 25004, Instgqty: 20718, Inloadqty: 4286 },
+    { Schbat: 'WD041226-NAC-TXTACC', 'Ord Qty': 169, 'Request Qty': 19825, 'In Picking': 0, 'In Packing': 19825, Instgqty: 18830, Inloadqty: 995 },
+    { Schbat: 'WD051226-CENTURY-FTW', 'Ord Qty': 35, 'Request Qty': 926, 'In Picking': 0, 'In Packing': 926, Instgqty: 924, Inloadqty: 0 },
+    { Schbat: 'WD051226-CENTURY-TXTACC', 'Ord Qty': 40, 'Request Qty': 2818, 'In Picking': 0, 'In Packing': 2818, Instgqty: 2813, Inloadqty: 0 },
+    { Schbat: 'WD051226-LOCNAC-DZE-FTW', 'Ord Qty': 94, 'Request Qty': 16161, 'In Picking': 7, 'In Packing': 16154, Instgqty: 16091, Inloadqty: 0 },
+    { Schbat: 'WD051226-LOCNAC-TXTACC', 'Ord Qty': 135, 'Request Qty': 15319, 'In Picking': 4, 'In Packing': 15315, Instgqty: 15294, Inloadqty: 0 },
+    { Schbat: 'WD051226-NOVAVENTA-FTW', 'Ord Qty': 5, 'Request Qty': 41, 'In Picking': 0, 'In Packing': 41, Instgqty: 41, Inloadqty: 0 },
+    { Schbat: 'WD071226-LOCNAC-DZE-FTW', 'Ord Qty': 135, 'Request Qty': 14620, 'In Picking': 902, 'In Packing': 13718, Instgqty: 27, Inloadqty: 0 },
+    { Schbat: 'WD071226-LOCNAC-TXTACC', 'Ord Qty': 158, 'Request Qty': 13756, 'In Picking': 46, 'In Packing': 13710, Instgqty: 10, Inloadqty: 0 },
+  ];
+
+  const ds1 = buildDatasetFromRows(dataRows, 'RESUMEN_B2B_ADIDAS.xlsx', 'data', 'sample');
+  const ds2 = buildDatasetFromRows(resumenRows, 'RESUMEN_B2B_ADIDAS.xlsx', 'resumen', 'sample');
+
+  return {
+    id: ds1.id,
+    fileName: 'RESUMEN_B2B_ADIDAS.xlsx',
+    source: 'sample',
+    sourceDetail: 'Operational Status B2B · Plantilla de referencia',
+    uploadedAt: '2026-12-06T12:00:00',
+    activeSheet: 'data',
+    sheets: [ds1.sheets[0], ds2.sheets[0]],
+  };
+}
