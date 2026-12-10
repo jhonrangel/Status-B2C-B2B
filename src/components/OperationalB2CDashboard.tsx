@@ -95,6 +95,18 @@ function normalizeKey(s: string): string {
     .replace(/[^a-z0-9%]+/g, '');
 }
 
+function normalizeOrderId(raw: unknown): string {
+  if (raw === null || raw === undefined) return '';
+  const s = String(raw).trim();
+  if (!s) return '';
+  return /^\d+\.0+$/.test(s) ? s.replace(/\.0+$/, '') : s;
+}
+
+function isCancelledStatusLabel(status: string): boolean {
+  const norm = normalizeKey(status);
+  return norm === 'cancelado' || norm === 'cancelled' || norm === 'canceled';
+}
+
 function findBestColumn(columns: ColumnProfile[], candidates: string[]): string {
   const lowerMap = new Map(columns.map((c) => [normalizeKey(c.key), c.key]));
   for (const cand of candidates) {
@@ -344,7 +356,10 @@ function decomposeOperationalRow(params: {
   // 5. Pending / Ready / Sin estado (antes de In-Process) -> Pending
   if (
     hasStatusCol &&
-    (statusLower === '' || statusLower === 'pending' || statusLower === 'ready')
+    (statusLower === '' ||
+      statusLower === 'pending' ||
+      statusLower === 'pendiente' ||
+      statusLower === 'ready')
   ) {
     const inProcess = pendRaw > 0 ? Math.min(net, pendRaw) : net;
     return { inProcess, inPicking: 0, inPacking: 0, staged: 0, inLoading: 0, loaded: 0 };
@@ -365,6 +380,52 @@ function decomposeOperationalRow(params: {
     };
   }
   return { inProcess: rem, inPicking: 0, inPacking: 0, staged: 0, inLoading: 0, loaded };
+}
+
+interface CancellationsLookup {
+  map: Map<string, number>;
+  byOrder: Map<string, number>;
+  orderSet: Set<string>;
+  hasQtyCol: boolean;
+  total: number;
+}
+
+function resolveRowCancellation(
+  r: Record<string, string | number | null>,
+  colMap: ColumnMap,
+  cancellations: CancellationsLookup
+) {
+  const rawStatus = colMap.statusWd ? String(r[colMap.statusWd] ?? '').trim() : '';
+  const orderId = colMap.outboundOrder ? normalizeOrderId(r[colMap.outboundOrder]) : '';
+  const req = colMap.qtyRequested ? Math.max(0, parseFlexNumber(r[colMap.qtyRequested])) : 0;
+  const cancelColVal = colMap.qtyCancel ? Math.max(0, parseFlexNumber(r[colMap.qtyCancel])) : 0;
+  const inCancelSheet = Boolean(orderId && cancellations.orderSet.has(orderId));
+  const cancelFromSheet = orderId ? cancellations.byOrder.get(orderId) ?? 0 : 0;
+
+  const isEmptyAndInCancel = rawStatus === '' && inCancelSheet;
+  const cancelRaw = isEmptyAndInCancel
+    ? cancellations.hasQtyCol
+      ? Math.max(cancelColVal, cancelFromSheet)
+      : Math.max(cancelColVal, cancelFromSheet, req)
+    : cancelColVal > 0
+      ? cancelColVal
+      : cancelFromSheet;
+  const cancel = Math.min(req, cancelRaw);
+  const net = Math.max(0, req - cancel);
+  const effectiveStatus =
+    isEmptyAndInCancel || (rawStatus === '' && req > 0 && cancel >= req)
+      ? 'Cancelado'
+      : rawStatus;
+
+  return {
+    rawStatus,
+    effectiveStatus,
+    orderId,
+    req,
+    cancel,
+    net,
+    isCrossedCancelled: isEmptyAndInCancel,
+  };
 }
 
 interface PieSlice {
@@ -554,9 +615,13 @@ export function OperationalB2CDashboard({
     const cancellations =
       sheets.find(
         (s) =>
-          (hasCol(s, 'Cancel Date') || hasCol(s, 'Cancel Qty')) &&
+          (hasCol(s, 'Cancel Date') ||
+            hasCol(s, 'Cancel Qty') ||
+            hasCol(s, 'Fecha Cancel') ||
+            /cancel/i.test(s.name)) &&
           !hasCol(s, 'Qty Requested') &&
-          !hasCol(s, 'OutboundOrderType')
+          !hasCol(s, 'OutboundOrderType') &&
+          s !== summaryWd
       ) ?? null;
     const detailCabecera =
       sheets.find(
@@ -600,8 +665,15 @@ export function OperationalB2CDashboard({
     const dateColFallback = cols.find((c) => c.kind === 'date')?.key ?? '';
 
     const creationDateCol =
-      findBestColumn(cols, ['Creation Date', 'Creation_date', 'CreationDate', 'Fecha']) ||
-      dateColFallback;
+      findBestColumn(cols, [
+        'Creation Date',
+        'Creation_date',
+        'CreationDate',
+        'Creation_Date_Dia_Act',
+        'Fecha Creacion',
+        'Fecha de Creacion',
+        'Fecha',
+      ]) || dateColFallback;
     const stagedDateCol = findBestColumn(cols, [
       'stagedate',
       'StageDate',
@@ -712,7 +784,14 @@ export function OperationalB2CDashboard({
         numCols[0] ||
         '',
       qtyCancel: findBestColumn(cols, ['Cancelled', 'Qty Cancel', 'Qty_Cancel', 'Cancel Qty']),
-      inProcess: findBestColumn(cols, ['Qty Pending', 'In Process', 'In_Process']),
+      inProcess: findBestColumn(cols, [
+        'Qty Pending',
+        'Qty_Pending',
+        'QtyPending',
+        'Pending',
+        'In Process',
+        'In_Process',
+      ]),
       inPicking: findBestColumn(cols, ['Qty in Picking', 'In Picking', 'In_Picking']),
       inPacking: findBestColumn(cols, ['Qty in Packing', 'In Packing', 'In_Packing']),
       inLoading: findBestColumn(cols, ['Qty in Loading', 'In Loading', 'In_Loading']),
@@ -775,8 +854,8 @@ export function OperationalB2CDashboard({
       let minDate = '';
       let maxDate = '';
       for (const r of activeSheet.rows) {
-        const d = String(r[detected.creationDate] ?? '').slice(0, 10);
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+        const d = toIsoDatePart(r[detected.creationDate]);
+        if (!d) continue;
         if (!minDate || d < minDate) minDate = d;
         if (!maxDate || d > maxDate) maxDate = d;
       }
@@ -806,8 +885,8 @@ export function OperationalB2CDashboard({
     let minDate = '';
     let maxDate = '';
     for (const r of activeSheet.rows) {
-      const d = String(r[colMap.creationDate] ?? '').slice(0, 10);
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
+      const d = toIsoDatePart(r[colMap.creationDate]);
+      if (!d) continue;
       if (!minDate || d < minDate) minDate = d;
       if (!maxDate || d > maxDate) maxDate = d;
     }
@@ -819,6 +898,68 @@ export function OperationalB2CDashboard({
       hasPriorMonth: Boolean(minDate && minDate < startDate),
     };
   }, [activeSheet, colMap.creationDate]);
+
+  // Cancellations indexed by Creation Date and Outbound Order from Sheet 3 (Hoja 3: Cancelado)
+  const cancellationsByDate = useMemo<CancellationsLookup>(() => {
+    const map = new Map<string, number>();
+    const byOrder = new Map<string, number>();
+    const orderSet = new Set<string>();
+    const cancelSheet = detectedSheets.cancellations;
+    if (!cancelSheet) {
+      return { map, byOrder, orderSet, hasQtyCol: false, total: 0 };
+    }
+    const dateKey =
+      findBestColumn(cancelSheet.columns, ['Creation Date', 'Cancel Date', 'InsertedDate']) || '';
+    const orderKey =
+      findBestColumn(cancelSheet.columns, [
+        'Outbound Order',
+        'OutboundOrder',
+        'Order_ID',
+        'Order ID',
+        'Orden',
+      ]) || '';
+    const qtyKey =
+      findBestColumn(cancelSheet.columns, ['Cancel Qty', 'Cancelled', 'Qty Cancel']) || '';
+
+    const cabeceraReqByOrder = new Map<string, number>();
+    if (!qtyKey && activeSheet && colMap.outboundOrder && colMap.qtyRequested) {
+      for (const row of activeSheet.rows) {
+        const ord = normalizeOrderId(row[colMap.outboundOrder]);
+        if (!ord) continue;
+        const req = Math.max(0, parseFlexNumber(row[colMap.qtyRequested]));
+        cabeceraReqByOrder.set(ord, (cabeceraReqByOrder.get(ord) ?? 0) + req);
+      }
+    }
+
+    const seenForReqLookup = new Set<string>();
+    let total = 0;
+    for (const r of cancelSheet.rows) {
+      const ord = orderKey ? normalizeOrderId(r[orderKey]) : '';
+      if (ord) orderSet.add(ord);
+      let qty: number;
+      if (qtyKey) {
+        qty = Math.max(0, parseFlexNumber(r[qtyKey]));
+      } else if (ord && cabeceraReqByOrder.has(ord)) {
+        if (!seenForReqLookup.has(ord)) {
+          seenForReqLookup.add(ord);
+          qty = cabeceraReqByOrder.get(ord) ?? 1;
+        } else {
+          qty = 0;
+        }
+      } else {
+        qty = 1;
+      }
+      total += qty;
+      if (dateKey) {
+        const d = toIsoDatePart(r[dateKey]) || String(r[dateKey] ?? '').slice(0, 10);
+        if (d) map.set(d, (map.get(d) ?? 0) + qty);
+      }
+      if (ord) {
+        byOrder.set(ord, (byOrder.get(ord) ?? 0) + qty);
+      }
+    }
+    return { map, byOrder, orderSet, hasQtyCol: Boolean(qtyKey), total };
+  }, [detectedSheets.cancellations, activeSheet, colMap.outboundOrder, colMap.qtyRequested]);
 
   const uniqueValues = useMemo(() => {
     const getUniques = (colKey: string) => {
@@ -833,13 +974,20 @@ export function OperationalB2CDashboard({
       return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
     };
 
-    const rawStatusList = getUniques(colMap.statusWd);
+    const statusSet = new Set<string>();
+    let hasEmptyStatus = false;
+    if (activeSheet && colMap.statusWd) {
+      for (const r of activeSheet.rows) {
+        const { effectiveStatus } = resolveRowCancellation(r, colMap, cancellationsByDate);
+        if (effectiveStatus === '') {
+          hasEmptyStatus = true;
+        } else {
+          statusSet.add(effectiveStatus);
+        }
+      }
+    }
+    const rawStatusList = Array.from(statusSet).sort((a, b) => a.localeCompare(b, 'es'));
     const hasLoadComplete = rawStatusList.some((s) => s.trim().toLowerCase() === 'load complete');
-    const hasEmptyStatus = Boolean(
-      activeSheet &&
-        colMap.statusWd &&
-        activeSheet.rows.some((r) => String(r[colMap.statusWd] ?? '').trim() === '')
-    );
     const statusOptions: { value: string; label: string }[] = [];
     if (hasLoadComplete) {
       statusOptions.push({
@@ -875,36 +1023,7 @@ export function OperationalB2CDashboard({
       serviceLevel: getUniques(colMap.serviceLevel),
       carrier: getUniques(colMap.carrier),
     };
-  }, [activeSheet, colMap]);
-
-  // Cancellations indexed by Creation Date and Outbound Order from Sheet 3 (Hoja 3)
-  const cancellationsByDate = useMemo(() => {
-    const map = new Map<string, number>();
-    const byOrder = new Map<string, number>();
-    const cancelSheet = detectedSheets.cancellations;
-    if (!cancelSheet) return { map, byOrder, total: 0 };
-    const dateKey =
-      findBestColumn(cancelSheet.columns, ['Creation Date', 'Cancel Date', 'InsertedDate']) || '';
-    const orderKey =
-      findBestColumn(cancelSheet.columns, ['Outbound Order', 'OutboundOrder', 'Order_ID']) || '';
-    const qtyKey =
-      findBestColumn(cancelSheet.columns, ['Cancel Qty', 'Cancelled', 'Qty Cancel']) || '';
-
-    let total = 0;
-    for (const r of cancelSheet.rows) {
-      const qty = qtyKey ? Number(r[qtyKey]) || 0 : 1;
-      total += qty;
-      if (dateKey) {
-        const d = String(r[dateKey] ?? '').slice(0, 10);
-        if (d) map.set(d, (map.get(d) ?? 0) + qty);
-      }
-      if (orderKey && r[orderKey] !== null && r[orderKey] !== undefined) {
-        const ord = String(r[orderKey]).trim();
-        if (ord) byOrder.set(ord, (byOrder.get(ord) ?? 0) + qty);
-      }
-    }
-    return { map, byOrder, total };
-  }, [detectedSheets.cancellations]);
+  }, [activeSheet, colMap, cancellationsByDate]);
 
   const scopedAllRows = useMemo(() => {
     if (!activeSheet) return [];
@@ -931,7 +1050,8 @@ export function OperationalB2CDashboard({
       if (carrierFilter && colMap.carrier && String(row[colMap.carrier] ?? '') !== carrierFilter)
         return false;
       if (colMap.creationDate && (dateFrom || dateTo)) {
-        const d = String(row[colMap.creationDate] ?? '').slice(0, 10);
+        const d = toIsoDatePart(row[colMap.creationDate]);
+        if (!d) return false;
         if (dateFrom && d < dateFrom) return false;
         if (dateTo && d > dateTo) return false;
       }
@@ -954,20 +1074,25 @@ export function OperationalB2CDashboard({
   const filteredRows = useMemo(() => {
     return scopedAllRows.filter((row) => {
       if (statusWdFilter && colMap.statusWd) {
-        const rowStatus = String(row[colMap.statusWd] ?? '').trim();
+        const { effectiveStatus } = resolveRowCancellation(row, colMap, cancellationsByDate);
         if (statusWdFilter === NOT_LOAD_COMPLETE_FILTER) {
-          if (rowStatus.toLowerCase() === 'load complete') return false;
+          if (
+            effectiveStatus.toLowerCase() === 'load complete' ||
+            isCancelledStatusLabel(effectiveStatus)
+          ) {
+            return false;
+          }
         } else if (statusWdFilter === EMPTY_STATUS_FILTER) {
-          if (rowStatus !== '') return false;
+          if (effectiveStatus !== '') return false;
         } else if (normalizeKey(statusWdFilter) === 'inprocess') {
-          if (normalizeKey(rowStatus) !== 'inprocess') return false;
-        } else if (rowStatus !== statusWdFilter) {
+          if (normalizeKey(effectiveStatus) !== 'inprocess') return false;
+        } else if (effectiveStatus !== statusWdFilter) {
           return false;
         }
       }
       return true;
     });
-  }, [scopedAllRows, colMap.statusWd, statusWdFilter]);
+  }, [scopedAllRows, colMap, cancellationsByDate, statusWdFilter]);
 
   const isStageConfirmationsCol = Boolean(
     colMap.confirmations && STAGE_METRIC_KEYS.has(normalizeKey(colMap.confirmations))
@@ -1056,22 +1181,25 @@ export function OperationalB2CDashboard({
     let hasLoadComplete = false;
 
     for (const row of scopedAllRows) {
-
-      const rawStatus = String(row[colMap.statusWd] ?? '').trim();
+      const { effectiveStatus } = resolveRowCancellation(row, colMap, cancellationsByDate);
       const val = metricKey ? Number(row[metricKey]) || 0 : 1;
       totalRows += 1;
       totalUnits += val;
 
-      if (rawStatus.toLowerCase() === 'load complete') {
+      const isLoadComp = effectiveStatus.toLowerCase() === 'load complete';
+      const isCanc = isCancelledStatusLabel(effectiveStatus);
+      if (isLoadComp) {
         hasLoadComplete = true;
-      } else {
+      } else if (!isCanc) {
         notLoadRows += 1;
         notLoadUnits += val;
       }
 
-      const isInProc = normalizeKey(rawStatus) === 'inprocess';
-      const key = rawStatus === '' ? EMPTY_STATUS_FILTER : isInProc ? 'In-Process' : rawStatus;
-      const label = rawStatus === '' ? 'Sin estado' : isInProc ? 'In-Process' : rawStatus;
+      const isInProc = normalizeKey(effectiveStatus) === 'inprocess';
+      const key =
+        effectiveStatus === '' ? EMPTY_STATUS_FILTER : isInProc ? 'In-Process' : effectiveStatus;
+      const label =
+        effectiveStatus === '' ? 'Sin estado' : isInProc ? 'In-Process' : effectiveStatus;
       const cur = counts.get(key) ?? { label, rows: 0, units: 0 };
       cur.rows += 1;
       cur.units += val;
@@ -1101,7 +1229,7 @@ export function OperationalB2CDashboard({
     items.push(...sortedStatuses);
     items.push({ value: '', label: 'Todo', rows: totalRows, units: totalUnits });
     return items;
-  }, [activeSheet, colMap, scopedAllRows]);
+  }, [activeSheet, colMap, scopedAllRows, cancellationsByDate]);
 
   const latestDayDate = useMemo(() => {
     if (last7DaysSeries.length === 0) return '';
@@ -1203,8 +1331,8 @@ export function OperationalB2CDashboard({
     for (const r of dimFilteredRows) {
       const d = stageDateCol ? toIsoDatePart(r[stageDateCol]) : '';
       if (targetDate && d !== targetDate) continue;
-      const rawStatus = colMap.statusWd ? String(r[colMap.statusWd] ?? '').trim() : '';
-      const statusLower = rawStatus.toLowerCase();
+      const { effectiveStatus } = resolveRowCancellation(r, colMap, cancellationsByDate);
+      const statusLower = effectiveStatus.toLowerCase();
       const val = extractStageUnits(r);
       totalPassedToStage += val;
 
@@ -1215,12 +1343,14 @@ export function OperationalB2CDashboard({
       }
 
       if (!statusWdFilter || statusWdFilter === NOT_LOAD_COMPLETE_FILTER) {
-        statusFilteredToday += val;
+        if (!isCancelledStatusLabel(effectiveStatus)) {
+          statusFilteredToday += val;
+        }
       } else if (statusWdFilter === EMPTY_STATUS_FILTER) {
-        if (rawStatus === '') statusFilteredToday += val;
+        if (effectiveStatus === '') statusFilteredToday += val;
       } else if (normalizeKey(statusWdFilter) === 'inprocess') {
-        if (normalizeKey(rawStatus) === 'inprocess') statusFilteredToday += val;
-      } else if (rawStatus === statusWdFilter) {
+        if (normalizeKey(effectiveStatus) === 'inprocess') statusFilteredToday += val;
+      } else if (effectiveStatus === statusWdFilter) {
         statusFilteredToday += val;
       }
     }
@@ -1288,6 +1418,7 @@ export function OperationalB2CDashboard({
     stagedFilter,
     statusWdFilter,
     scopedAllRows,
+    cancellationsByDate,
   ]);
 
   const latestDayConfirmations = useMemo(() => {
@@ -1326,15 +1457,8 @@ export function OperationalB2CDashboard({
       for (const r of scopedAllRows) {
         const wdVal = String(r[colMap.wd] ?? '').trim();
         if (!wdVal) continue;
-        const req = colMap.qtyRequested ? Math.max(0, Number(r[colMap.qtyRequested]) || 0) : 0;
-        const orderId = colMap.outboundOrder ? String(r[colMap.outboundOrder] ?? '').trim() : '';
-        const cancelColVal = colMap.qtyCancel ? Math.max(0, Number(r[colMap.qtyCancel]) || 0) : 0;
-        const cancel =
-          cancelColVal > 0 ? cancelColVal : orderId ? cancellationsByDate.byOrder.get(orderId) ?? 0 : 0;
-        const net = Math.max(0, req - cancel);
-        const statusNorm = colMap.statusWd
-          ? String(r[colMap.statusWd] ?? '').trim().toLowerCase()
-          : '';
+        const { net, effectiveStatus } = resolveRowCancellation(r, colMap, cancellationsByDate);
+        const statusNorm = effectiveStatus.toLowerCase();
         const shipped = colMap.loaded ? Math.max(0, Number(r[colMap.loaded]) || 0) : 0;
         const confirmed = Math.min(
           net,
@@ -1347,7 +1471,7 @@ export function OperationalB2CDashboard({
         };
         cur.net += net;
         cur.confirmed += confirmed;
-        if (statusNorm !== 'load complete') {
+        if (statusNorm !== 'load complete' && !isCancelledStatusLabel(effectiveStatus)) {
           cur.hasNonLoadComplete = true;
         }
         allByWd.set(wdVal, cur);
@@ -1410,7 +1534,7 @@ export function OperationalB2CDashboard({
       preWaveCodes,
       completionMap,
     };
-  }, [detectedSheets.summaryWd, activeSheet, scopedAllRows, colMap, cancellationsByDate.byOrder]);
+  }, [detectedSheets.summaryWd, activeSheet, scopedAllRows, colMap, cancellationsByDate]);
 
   const cancelledMtd = useMemo(() => {
     if (cancellationsByDate.total > 0) return cancellationsByDate.total;
@@ -1573,7 +1697,8 @@ export function OperationalB2CDashboard({
     >();
 
     for (const r of tableSourceRows) {
-      const d = groupKey ? String(r[groupKey] ?? '').slice(0, 10) : 'Total';
+      const rawDate = groupKey ? String(r[groupKey] ?? '').trim() : '';
+      const d = groupKey ? toIsoDatePart(r[groupKey]) || rawDate || '(Sin fecha)' : 'Total';
       const cur = map.get(d) ?? {
         date: d,
         ordersSet: new Set<string>(),
@@ -1597,16 +1722,15 @@ export function OperationalB2CDashboard({
         cur.totalOrdersSum += Number(r[colMap.totalOrders]) || 0;
       }
 
-      const req = colMap.qtyRequested ? Math.max(0, Number(r[colMap.qtyRequested]) || 0) : 0;
-      const cancelColVal = colMap.qtyCancel ? Math.max(0, Number(r[colMap.qtyCancel]) || 0) : 0;
-      const cancel =
-        cancelColVal > 0 ? cancelColVal : orderId ? cancellationsByDate.byOrder.get(orderId) ?? 0 : 0;
-      const net = Math.max(0, req - cancel);
-      const rowStatusRaw = colMap.statusWd ? String(r[colMap.statusWd] ?? '') : '';
+      const { req, cancel, net, effectiveStatus } = resolveRowCancellation(
+        r,
+        colMap,
+        cancellationsByDate
+      );
 
       const stageCounts = decomposeOperationalRow({
         net,
-        rowStatusRaw,
+        rowStatusRaw: effectiveStatus,
         hasStatusCol: Boolean(colMap.statusWd),
         pendRaw: colMap.inProcess ? Math.max(0, Number(r[colMap.inProcess]) || 0) : 0,
         pickRaw: colMap.inPicking ? Math.max(0, Number(r[colMap.inPicking]) || 0) : 0,
@@ -1663,8 +1787,7 @@ export function OperationalB2CDashboard({
     tableSourceRows,
     colMap,
     isStageConfirmationsCol,
-    cancellationsByDate.map,
-    cancellationsByDate.byOrder,
+    cancellationsByDate,
   ]);
 
   const grandTotals = useMemo(() => {
@@ -1692,6 +1815,92 @@ export function OperationalB2CDashboard({
     }
     return acc;
   }, [dailySummaryRows]);
+
+  const outOfRangePendingUnits = useMemo(() => {
+    if (!activeSheet || !colMap.creationDate || (!dateFrom && !dateTo)) return 0;
+    let total = 0;
+    for (const r of activeSheet.rows) {
+      if (stagedFilter && colMap.stagedDate && toIsoDatePart(r[colMap.stagedDate]) !== stagedFilter)
+        continue;
+      if (wdFilter && colMap.wd && String(r[colMap.wd] ?? '') !== wdFilter) continue;
+      if (orderTypeFilter && colMap.orderType && String(r[colMap.orderType] ?? '') !== orderTypeFilter)
+        continue;
+      if (familyFilter && colMap.family && String(r[colMap.family] ?? '') !== familyFilter)
+        continue;
+      if (
+        personalizacionFilter &&
+        colMap.personalizacion &&
+        String(r[colMap.personalizacion] ?? '') !== personalizacionFilter
+      )
+        continue;
+      if (
+        serviceLevelFilter &&
+        colMap.serviceLevel &&
+        String(r[colMap.serviceLevel] ?? '') !== serviceLevelFilter
+      )
+        continue;
+      if (carrierFilter && colMap.carrier && String(r[colMap.carrier] ?? '') !== carrierFilter)
+        continue;
+
+      const d = toIsoDatePart(r[colMap.creationDate]);
+      const inRange = (!dateFrom || (d && d >= dateFrom)) && (!dateTo || (d && d <= dateTo));
+      if (inRange) continue;
+
+      const { net, effectiveStatus } = resolveRowCancellation(r, colMap, cancellationsByDate);
+      if (isCancelledStatusLabel(effectiveStatus) || net <= 0) continue;
+      const dec = decomposeOperationalRow({
+        net,
+        rowStatusRaw: effectiveStatus,
+        hasStatusCol: Boolean(colMap.statusWd),
+        pendRaw: colMap.inProcess ? Math.max(0, Number(r[colMap.inProcess]) || 0) : 0,
+        pickRaw: colMap.inPicking ? Math.max(0, Number(r[colMap.inPicking]) || 0) : 0,
+        packRaw: colMap.inPacking ? Math.max(0, Number(r[colMap.inPacking]) || 0) : 0,
+        stageRaw:
+          isStageConfirmationsCol && colMap.confirmations
+            ? Math.max(0, Number(r[colMap.confirmations]) || 0)
+            : 0,
+        loadRaw: colMap.inLoading ? Math.max(0, Number(r[colMap.inLoading]) || 0) : 0,
+        shipRaw: colMap.loaded ? Math.max(0, Number(r[colMap.loaded]) || 0) : 0,
+      });
+      total += dec.inProcess;
+    }
+    return total;
+  }, [
+    activeSheet,
+    colMap,
+    dateFrom,
+    dateTo,
+    stagedFilter,
+    wdFilter,
+    orderTypeFilter,
+    familyFilter,
+    personalizacionFilter,
+    serviceLevelFilter,
+    carrierFilter,
+    isStageConfirmationsCol,
+    cancellationsByDate,
+  ]);
+
+  const crossedCancelledSummary = useMemo(() => {
+    let rows = 0;
+    let units = 0;
+    let inScopeUnits = 0;
+    if (!activeSheet) return { rows, units, inScopeUnits };
+    for (const r of activeSheet.rows) {
+      const res = resolveRowCancellation(r, colMap, cancellationsByDate);
+      if (res.isCrossedCancelled) {
+        rows += 1;
+        units += res.cancel;
+      }
+    }
+    for (const r of tableSourceRows) {
+      const res = resolveRowCancellation(r, colMap, cancellationsByDate);
+      if (res.isCrossedCancelled) {
+        inScopeUnits += res.cancel;
+      }
+    }
+    return { rows, units, inScopeUnits };
+  }, [activeSheet, tableSourceRows, colMap, cancellationsByDate]);
 
   const hasLoadedUnits = grandTotals.loaded > 0;
 
@@ -1733,20 +1942,18 @@ export function OperationalB2CDashboard({
       let inLoadingNow = 0;
 
       for (const r of rows) {
-        const req = colMap.qtyRequested ? Math.max(0, Number(r[colMap.qtyRequested]) || 0) : 0;
-        const orderId = colMap.outboundOrder ? String(r[colMap.outboundOrder] ?? '').trim() : '';
-        const cancelColVal = colMap.qtyCancel ? Math.max(0, Number(r[colMap.qtyCancel]) || 0) : 0;
-        const cancel =
-          cancelColVal > 0 ? cancelColVal : orderId ? cancellationsByDate.byOrder.get(orderId) ?? 0 : 0;
-        const net = Math.max(0, req - cancel);
-        const rowStatusRaw = colMap.statusWd ? String(r[colMap.statusWd] ?? '') : '';
+        const { req, cancel, net, orderId, effectiveStatus } = resolveRowCancellation(
+          r,
+          colMap,
+          cancellationsByDate
+        );
         if (orderId) ordersSet.add(orderId);
         const orderWeight = colMap.totalOrders ? Number(r[colMap.totalOrders]) || 0 : 1;
         rowOrdersFallback += orderWeight;
 
         const stageCounts = decomposeOperationalRow({
           net,
-          rowStatusRaw,
+          rowStatusRaw: effectiveStatus,
           hasStatusCol: Boolean(colMap.statusWd),
           pendRaw: colMap.inProcess ? Math.max(0, Number(r[colMap.inProcess]) || 0) : 0,
           pickRaw: colMap.inPicking ? Math.max(0, Number(r[colMap.inPicking]) || 0) : 0,
@@ -1843,7 +2050,7 @@ export function OperationalB2CDashboard({
     dailySummaryRows,
     colMap,
     isStageConfirmationsCol,
-    cancellationsByDate.byOrder,
+    cancellationsByDate,
   ]);
 
   const cancelRatePct = useMemo(() => {
@@ -3410,11 +3617,37 @@ export function OperationalB2CDashboard({
           >
             {(statusWdFilter === NOT_LOAD_COMPLETE_FILTER || statusWdFilter === '') && (
               <div className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                <span className="font-semibold text-[#002E63]">
-                  {isShowingFullTable
-                    ? 'Tabla Diaria · Vista Completa (incluye Load Complete / Loaded)'
-                    : 'Tabla Diaria · Solo órdenes en curso (≠ Load Complete)'}
-                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold text-[#002E63]">
+                    {isShowingFullTable
+                      ? 'Tabla Diaria · Vista Completa (incluye Load Complete / Loaded)'
+                      : 'Tabla Diaria · Solo órdenes en curso (≠ Load Complete)'}
+                  </span>
+                  <span className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200">
+                    Pending (Creation Date): <strong>{formatDotInt(grandTotals.inProcess)}</strong>
+                  </span>
+                  {crossedCancelledSummary.inScopeUnits > 0 && (
+                    <span
+                      title="Órdenes con Status vacío en Cabecera cruzadas con la hoja Cancelado (excluidas de Pending)"
+                      className="text-[10px] font-mono tabular-nums px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200"
+                    >
+                      Cruce Cancelado: <strong>{formatDotInt(crossedCancelledSummary.inScopeUnits)}</strong> unids
+                    </span>
+                  )}
+                  {outOfRangePendingUnits > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDateFrom('');
+                        setDateTo('');
+                      }}
+                      title="Hay unidades Pending con Creation Date anterior al filtro de fecha actual. Clic para mostrar todas las fechas."
+                      className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 transition-colors cursor-pointer"
+                    >
+                      +{formatDotInt(outOfRangePendingUnits)} Pending fuera de rango · Ver todo
+                    </button>
+                  )}
+                </div>
                 <div className="inline-flex items-center bg-slate-200/70 p-0.5 rounded-md">
                   <button
                     type="button"
@@ -3457,7 +3690,10 @@ export function OperationalB2CDashboard({
                     <th className="px-3 py-2 text-right font-bold whitespace-nowrap">
                       Qty Cancel
                     </th>
-                    <th className="px-3 py-2 text-right font-bold whitespace-nowrap">
+                    <th
+                      title="Unidades en Pending agrupadas por Creation_date"
+                      className="px-3 py-2 text-right font-bold whitespace-nowrap"
+                    >
                       Pending
                     </th>
                     <th className="px-3 py-2 text-right font-bold whitespace-nowrap">
